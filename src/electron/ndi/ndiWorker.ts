@@ -1,4 +1,5 @@
 import { loadOsrCapture, frameTimestamp, type FrameSize, type SenderAdapter, type VideoFrameOpts } from "../capture/senderWorker"
+import { bgraToUyvy, ndiUyvyFormat } from "./uyvy"
 
 // NDI adapter for the shared sender engine (../capture/senderWorker): everything grandiose-specific.
 //
@@ -32,70 +33,6 @@ const loadGrandiose = async (): Promise<any | null> => {
     return grandiosePromise
 }
 
-// integer/fixed-point BGRA -> UYVY packed 4:2:2 (BT.601 full range, coefficients scaled by 256);
-// the fallback for platforms without osr-capture's native converter
-function bgraToUyvy(bgra: Buffer, width: number, height: number): Buffer {
-    const out = Buffer.allocUnsafe(width * 2 * height)
-    const rowIn = width * 4
-    const rowOut = width * 2
-    for (let y = 0; y < height; y++) {
-        let si = y * rowIn
-        let di = y * rowOut
-        for (let x = 0; x < width; x += 2) {
-            const b0 = bgra[si]
-            const g0 = bgra[si + 1]
-            const r0 = bgra[si + 2]
-            const b1 = bgra[si + 4]
-            const g1 = bgra[si + 5]
-            const r1 = bgra[si + 6]
-            const u = ((-43 * r0 - 85 * g0 + 128 * b0) >> 8) + 128
-            const v = ((128 * r0 - 107 * g0 - 21 * b0) >> 8) + 128
-            out[di] = u < 0 ? 0 : u > 255 ? 255 : u // U
-            out[di + 1] = (77 * r0 + 150 * g0 + 29 * b0) >> 8 // Y0 (0..255, no clamp needed)
-            out[di + 2] = v < 0 ? 0 : v > 255 ? 255 : v // V
-            out[di + 3] = (77 * r1 + 150 * g1 + 29 * b1) >> 8 // Y1
-            si += 8
-            di += 4
-        }
-    }
-    return out
-}
-
-// BGRA -> UYVA: a UYVY colour plane (width*2*height) followed by a full-res alpha plane (width*height)
-function bgraToUyva(bgra: Buffer, width: number, height: number): Buffer {
-    const uyvySize = width * 2 * height
-    const out = Buffer.allocUnsafe(uyvySize + width * height)
-    const rowIn = width * 4
-    const rowUyvy = width * 2
-    for (let y = 0; y < height; y++) {
-        let si = y * rowIn
-        let di = y * rowUyvy
-        let ai = uyvySize + y * width
-        for (let x = 0; x < width; x += 2) {
-            const b0 = bgra[si]
-            const g0 = bgra[si + 1]
-            const r0 = bgra[si + 2]
-            const a0 = bgra[si + 3]
-            const b1 = bgra[si + 4]
-            const g1 = bgra[si + 5]
-            const r1 = bgra[si + 6]
-            const a1 = bgra[si + 7]
-            const u = ((-43 * r0 - 85 * g0 + 128 * b0) >> 8) + 128
-            const v = ((128 * r0 - 107 * g0 - 21 * b0) >> 8) + 128
-            out[di] = u < 0 ? 0 : u > 255 ? 255 : u // U
-            out[di + 1] = (77 * r0 + 150 * g0 + 29 * b0) >> 8 // Y0
-            out[di + 2] = v < 0 ? 0 : v > 255 ? 255 : v // V
-            out[di + 3] = (77 * r1 + 150 * g1 + 29 * b1) >> 8 // Y1
-            out[ai] = a0 // alpha px0
-            out[ai + 1] = a1 // alpha px1
-            si += 8
-            di += 4
-            ai += 2
-        }
-    }
-    return out
-}
-
 export const ndiAdapter: SenderAdapter = {
     tag: "ndi",
     label: "NDI",
@@ -124,17 +61,25 @@ export const ndiAdapter: SenderAdapter = {
         }
     },
 
-    // NDI's wire format is UYVY 4:2:2, so sending it directly skips the SDK's own conversion: a frame
-    // osr-capture converted on the GPU (format 1/2) goes as it is, BGRA is converted here
+    // NDI expects limited-range UYVY (BT.709 for HD, BT.601 for SD). GPU-converted card formats 5/6
+    // pass through as-is. Transparent outputs send BGRA so the NDI SDK handles alpha with matching colors
+    // (osr-capture has no limited-range UYVA format). Formats 1/2 are BT.601 full-range for other protocols;
+    // leave them untouched if one ever arrives so buffer stride and fourCC stay consistent.
     prepareVideo(_grandiose: any, buffer: Buffer, size: FrameSize, format: number, transparent: boolean) {
-        if (format === 1 || format === 2) return { data: buffer, format }
+        if (format === 5 || format === 6 || format === 1 || format === 2) return { data: buffer, format }
+        if (transparent) return { data: buffer, format: 0 }
 
+        const targetFormat = ndiUyvyFormat(size.height)
         const osr = loadOsrCapture()
-        if (transparent) return { data: osr ? osr.convertBgraToUyva(buffer, size.width, size.height) : bgraToUyva(buffer, size.width, size.height), format: 2 }
-        return { data: osr ? osr.convertBgraToUyvy(buffer, size.width, size.height) : bgraToUyvy(buffer, size.width, size.height), format: 1 }
+        if (osr && typeof osr.convertBgraToCard === "function") {
+            return { data: osr.convertBgraToCard(buffer, size.width, size.height, targetFormat), format: targetFormat }
+        }
+        return { data: bgraToUyvy(buffer, size.width, size.height, targetFormat === 6), format: targetFormat }
     },
 
     videoFrame(grandiose: any, data: Buffer, { size, ratio, framerate, format }: VideoFrameOpts) {
+        const bgra = format === 0
+        const fourCC = bgra ? grandiose.FOURCC_BGRA : format === 2 ? grandiose.FOURCC_UYVA : grandiose.FOURCC_UYVY
         return {
             timecode: frameTimestamp(),
             xres: size.width,
@@ -143,8 +88,8 @@ export const ndiAdapter: SenderAdapter = {
             frameRateD: 1000,
             pictureAspectRatio: ratio,
             frameFormatType: grandiose.FORMAT_TYPE_PROGRESSIVE,
-            lineStrideBytes: size.width * 2,
-            fourCC: format === 2 ? grandiose.FOURCC_UYVA : grandiose.FOURCC_UYVY,
+            lineStrideBytes: size.width * (bgra ? 4 : 2),
+            fourCC,
             data
         }
     },

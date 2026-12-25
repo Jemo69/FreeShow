@@ -1,6 +1,7 @@
 import { parentPort } from "worker_threads"
 import { BlackmagicSender } from "../blackmagic/BlackmagicSender"
 import { cardFrameBytes } from "../blackmagic/cardFormat"
+import { bgraToUyvy as bgraToUyvyLimited } from "../ndi/uyvy"
 import { RtmpStreamer, setRtmpNoticeListener, setRtmpStatsListener, setRtmpStatusListener } from "../streaming/RtmpStreamer"
 import { ruleViolation } from "../utils/ruleCheck"
 import { FrameServer, type ServedFrame } from "./FrameServer"
@@ -63,7 +64,7 @@ export type Sender = {
 
 export type FrameSize = { width: number; height: number }
 
-/** format: the osr-capture readback formats — 0 = BGRA, 1 = UYVY (opaque), 2 = UYVA (colour + alpha) */
+/** format: osr-capture formats — 0 = BGRA, 1 = UYVY (BT.601 full), 2 = UYVA (BT.601 full + alpha), 5 = UYVY (BT.709 limited), 6 = UYVY (BT.601 limited) */
 export type VideoFrameOpts = { size: FrameSize; ratio: number; framerate: number; transparent: boolean; format: number }
 
 export type SenderAdapter = {
@@ -756,7 +757,7 @@ function mediaFramesFor(id: string): { frame: MediaFrame; alpha: number }[] {
 // newest capture sent per output
 const newestCapture = new Map<string, { pipe: number; seq: number }>()
 
-async function captureAndSend(id: string, source: any, opts: { pipe?: number; size: { width: number; height: number }; ratio: number; framerate: number; memberFramerates?: { [id: string]: number }; format: number; mainFormat?: number; transparent?: boolean; dstW?: number; dstH?: number; seq?: number; members?: string[]; depth?: number; targets?: { width: number; height: number; format: number }[]; memberTarget?: { [id: string]: number }; memberFormats?: { [id: string]: number }; memberSizes?: { [id: string]: { width: number; height: number } }; cpuTargets?: boolean; rtmpMembers?: { [id: string]: { width: number; height: number } }; bmdMembers?: { [id: string]: { width: number; height: number; format: number; framerate: number } }; webrtcMembers?: { [id: string]: { width: number; height: number } }; presentMembers?: { [id: string]: { width: number; height: number } }; convertCheck?: boolean; stageStream?: { width: number; height: number; quality: number; intervalMs: number } | null; serverStream?: { width: number; height: number; intervalMs: number } | null; thumbStream?: { width: number; height: number; quality: number } | null }) {
+async function captureAndSend(id: string, source: any, opts: { pipe?: number; size: { width: number; height: number }; ratio: number; framerate: number; memberFramerates?: { [id: string]: number }; format: number; mainFormat?: number; transparent?: boolean; memberTransparent?: { [id: string]: boolean }; dstW?: number; dstH?: number; seq?: number; members?: string[]; depth?: number; targets?: { width: number; height: number; format: number }[]; memberTarget?: { [id: string]: number }; memberFormats?: { [id: string]: number }; memberSizes?: { [id: string]: { width: number; height: number } }; cpuTargets?: boolean; rtmpMembers?: { [id: string]: { width: number; height: number } }; bmdMembers?: { [id: string]: { width: number; height: number; format: number; framerate: number } }; webrtcMembers?: { [id: string]: { width: number; height: number } }; presentMembers?: { [id: string]: { width: number; height: number } }; convertCheck?: boolean; stageStream?: { width: number; height: number; quality: number; intervalMs: number } | null; serverStream?: { width: number; height: number; intervalMs: number } | null; thumbStream?: { width: number; height: number; quality: number } | null }) {
     // seq identifies this capture; slotted keys keep concurrent readbacks in separate pool entries
     const seq = opts.seq ?? 0
     const senderData = SENDERS[id]
@@ -909,7 +910,8 @@ async function captureAndSend(id: string, source: any, opts: { pipe?: number; si
             if (f === 2) return osr.convertBgraToUyva ? osr.convertBgraToUyva(bgra, w, h) : bgraToUyva(bgra, w, h)
             if (f === 1) return osr.convertBgraToUyvy ? osr.convertBgraToUyvy(bgra, w, h) : bgraToUyvy(bgra, w, h)
             if (f === 4) return osr.convertBgraToI420(bgra, w, h)
-            if (f >= 5 && f <= 8) return osr.convertBgraToCard(bgra, w, h, f)
+            if (f === 5 || f === 6) return typeof osr.convertBgraToCard === "function" ? osr.convertBgraToCard(bgra, w, h, f) : bgraToUyvyLimited(bgra, w, h, f === 6)
+            if (f === 7 || f === 8) return osr.convertBgraToCard(bgra, w, h, f)
             return bgra
         }
         const intoPacerBuf = (owner: string, data: Buffer): PacerBuf => {
@@ -978,13 +980,14 @@ async function captureAndSend(id: string, source: any, opts: { pipe?: number; si
             for (const m of sendMembers) {
                 const ad = SENDERS[m]!.adapter
                 const lib = libs[ad.tag]
+                const mTransparent = opts.memberTransparent?.[m] ?? transparent
                 let b = bufFor(m)
                 if (b.format === 0) {
-                    const prepared = ad.prepareVideo(lib, b.pbuf.buf.subarray(0, bytesFor(b.width, b.height, 0)), { width: b.width, height: b.height }, 0, transparent)
+                    const prepared = ad.prepareVideo(lib, b.pbuf.buf.subarray(0, bytesFor(b.width, b.height, 0)), { width: b.width, height: b.height }, 0, mTransparent)
                     if (prepared.format !== 0) b = { pbuf: intoPacerBuf(`${id}#${ad.tag}`, prepared.data), width: b.width, height: b.height, format: prepared.format }
                 }
                 const mfr = Math.max(1, opts.memberFramerates?.[m] || framerate)
-                const frame = ad.videoFrame(lib, b.pbuf.buf, { size: { width: b.width, height: b.height }, ratio: b.height ? b.width / b.height : ratio, framerate: mfr, transparent, format: b.format })
+                const frame = ad.videoFrame(lib, b.pbuf.buf, { size: { width: b.width, height: b.height }, ratio: b.height ? b.width / b.height : ratio, framerate: mfr, transparent: mTransparent, format: b.format })
                 enqueue(m, frame, b.pbuf, 1000 / mfr)
             }
         }

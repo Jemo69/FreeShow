@@ -65,10 +65,8 @@ export class CaptureTransmitter {
             .map((k) => this.channels[k].key)
         if (keys.length !== 1) return 0
         const only = keys[0]
-        if (only === "ndi") {
-            const transparent = OutputHelper.getOutput(captureId)?.transparent === true
-            return transparent ? 2 : 1
-        }
+        // NDI needs limited-range BT.709/BT.601 UYVY (or BGRA for alpha); readback formats 1/2 are BT.601 full-range
+        if (only === "ndi") return 0
         if (only === "omt") return OutputHelper.getOutput(captureId)?.transparent === true ? 2 : 1
         if (only === "blackmagic" && size && BlackmagicSender.canAcceptRawUyvy(captureId, size)) return 1
         if (only === "webrtc") return 3
