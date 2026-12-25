@@ -11,6 +11,7 @@
     import Splash from "../main/Splash.svelte"
     import Tabs from "../main/Tabs.svelte"
     import TextEditor from "../show/TextEditor.svelte"
+    import FreeNote from "../freenote/FreeNote.svelte"
     import AudioEditor from "./editors/AudioEditor.svelte"
     import CameraEditor from "./editors/CameraEditor.svelte"
     import EffectEditor from "./editors/EffectEditor.svelte"
@@ -47,7 +48,8 @@
     $: editTabs = {
         default: { name: "tools.slide", icon: "slide" }, // example.default
         ...(!chordsHidden && { chords: { name: "edit.chords", icon: "chords", data: chordCount > 0 ? chordCount : undefined, disabled: chordsDisabled } }),
-        text_edit: { name: "show.text", tooltip: "show.text [Ctrl+Shift+T]", icon: "text_edit" }
+        text_edit: { name: "show.text", tooltip: "show.text [Ctrl+Shift+T]", icon: "text_edit" },
+        freenote: { name: "freenote.title", tooltip: "freenote.title [Ctrl+Shift+B]", icon: "edit" }
     } as TabsObj
 
     onMount(() => {
@@ -122,6 +124,8 @@
             <div class="content">
                 {#if $editMode === "text_edit" && !$focusMode}
                     <TextEditor currentShow={$showsCache[$activeShow?.id || ""]} />
+                {:else if $editMode === "freenote" && !$focusMode}
+                    <FreeNote />
                 {:else}
                     <SlideEditor />
 
