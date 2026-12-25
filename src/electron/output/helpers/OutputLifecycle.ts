@@ -10,6 +10,7 @@ import { SenderCapture } from "../../capture/SenderCapture"
 import { StreamReceiverHost } from "../../capture/StreamReceiverHost"
 import { NdiSender } from "../../ndi/NdiSender"
 import { setDataNDI } from "../../ndi/talk"
+import { ndiUyvyFormat } from "../../ndi/uyvy"
 import { OmtSender } from "../../omt/OmtSender"
 import { setDataOMT } from "../../omt/talk"
 import { RtmpBridge } from "../../streaming/RtmpBridge"
@@ -1069,17 +1070,32 @@ export class OutputLifecycle {
                 const s = o?.sendSize || o?.intendedBounds
                 return s?.width && s?.height ? { width: s.width, height: s.height } : { width, height }
             }
-            const memberFormat = (m: string) => (OutputHelper.getOutput(m)?.transparent === true ? 2 : 1)
-            const fmt = memberFormat(id)
+            const isNdiMember = (m: string) => !!NdiSender.NDI[m]?.sender && !OmtSender.OMT[m]?.sender
+            const memberFormat = (m: string) => {
+                const mTransparent = OutputHelper.getOutput(m)?.transparent === true
+                if (isNdiMember(m)) {
+                    // Transparent NDI sends BGRA (osr-capture has no limited-range UYVA); opaque NDI uses
+                    // limited-range BT.709 (format 5) for HD and BT.601 (format 6) for SD.
+                    if (mTransparent) return 0
+                    return addon.cardFormats ? ndiUyvyFormat(memberSize(m).height) : 0
+                }
+                return mTransparent ? 2 : 1
+            }
+            // osr-capture's OutputSize() only sizes formats 1 (2 B/px) and 2 (3 B/px) for the main buffer;
+            // formats 5/6 fall back to 4 B/px there, so they must always be requested via `targets`.
+            const rawFmt = memberFormat(id)
+            const fmt = rawFmt === 5 || rawFmt === 6 ? 0 : rawFmt
             const targets: { width: number; height: number; format: number }[] = []
             const memberTarget: { [m: string]: number } = {}
             const memberFormats: { [m: string]: number } = {}
             const memberSizes: { [m: string]: { width: number; height: number } } = {}
+            const memberTransparent: { [m: string]: boolean } = {}
             for (const m of members) {
                 const sz = memberSize(m)
                 const f = memberFormat(m)
                 memberFormats[m] = f
                 memberSizes[m] = sz
+                memberTransparent[m] = OutputHelper.getOutput(m)?.transparent === true
                 if (sz.width === width && sz.height === height && f === fmt) {
                     memberTarget[m] = -1
                     continue
@@ -1162,7 +1178,7 @@ export class OutputLifecycle {
             }
             const cpuTargets = targets.length > 0 && !addon.targetsSupported
             const seq = ++offMainSeq
-            const captureOpts = { pipe, size: { width, height }, ratio, framerate: memberFramerates[id] || framerate, memberFramerates, format: cpuTargets ? 0 : fmt, mainFormat: fmt, convertCheck, transparent, dstW: scaled?.dstW || 0, dstH: scaled?.dstH || 0, seq, members, depth: OutputLifecycle.depthFor(id), targets, memberTarget, memberFormats, memberSizes, cpuTargets, stageStream, serverStream, thumbStream, rtmpMembers, bmdMembers, webrtcMembers, presentMembers }
+            const captureOpts = { pipe, size: { width, height }, ratio, framerate: memberFramerates[id] || framerate, memberFramerates, format: cpuTargets ? 0 : fmt, mainFormat: fmt, convertCheck, transparent, memberTransparent, dstW: scaled?.dstW || 0, dstH: scaled?.dstH || 0, seq, members, depth: OutputLifecycle.depthFor(id), targets, memberTarget, memberFormats, memberSizes, cpuTargets, stageStream, serverStream, thumbStream, rtmpMembers, bmdMembers, webrtcMembers, presentMembers }
             const anySender = members.some((m) => !!NdiSender.NDI[m]?.sender || !!OmtSender.OMT[m]?.sender)
             if (SenderCapture.captureFrame(id, source, captureOpts, anySender)) {
                 forwardAt.set(seq, { t: Date.now(), unc: OutputLifecycle.globalInFlight === 0, px: width * height })

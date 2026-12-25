@@ -12,6 +12,7 @@ export type CaptureFrameOpts = {
     memberFramerates?: { [id: string]: number }
     format: number
     transparent?: boolean
+    memberTransparent?: { [id: string]: boolean }
     dstW?: number
     dstH?: number
     seq?: number
