@@ -9,6 +9,7 @@ import { menuClick } from "../components/context/menuClick"
 import { createScriptureShow } from "../components/drawer/bible/scripture"
 import { addItem } from "../components/edit/scripts/itemHelpers"
 import { keysToID, sortByName } from "../components/helpers/array"
+import { createNewFreeNote } from "../components/freenote/freeNote"
 import { copy, cut, deleteAction, duplicate, paste, selectAll } from "../components/helpers/clipboard"
 import { history, redo, undo } from "../components/helpers/history"
 import { getExtension, getMedia, getMediaLayerType, getMediaStyle, getMediaType } from "../components/helpers/media"
@@ -61,6 +62,23 @@ const ctrlKeys = {
 }
 
 const shiftCtrlKeys = {
+    b: () => {
+        if (get(activePage) === "edit" && get(editMode) === "freenote") {
+            activePage.set("show")
+            editMode.set("default")
+            return
+        }
+        if (get(activeShow)?.type === "show" || get(activeShow)?.type === undefined) {
+            if (get(activeShow)?.id) {
+                activeEdit.set({ type: "show", slide: 0, items: [], showId: get(activeShow)!.id })
+                activePage.set("edit")
+                editMode.set("freenote")
+                setTimeout(() => focusedArea.set("free_note"))
+                return
+            }
+        }
+        createNewFreeNote()
+    },
     d: () => (get(activePage) === "show" && get(activeShow) && (get(activeShow)?.type || "show") === "show" ? activePopup.set("next_timer") : ""),
     // t: () => activePopup.set("translate"),
     t: () => {
@@ -193,7 +211,7 @@ export function keydown(e: KeyboardEvent) {
         if (key === "z" && e.shiftKey) key = "Z"
 
         // Let text formatting shortcuts be handled by edit tools when a text box is active.
-        if (isFormattingKey(e) && isEditingText()) return
+        if (!e.shiftKey && isFormattingKey(e) && isEditingText()) return
 
         // use default input shortcuts on supported devices
         const exeption = ["e", "i", "n", "o", "s", "a", "x"]
@@ -201,7 +219,7 @@ export function keydown(e: KeyboardEvent) {
 
         const activeElem = document.activeElement
         if (key === "i" && activeElem?.closest(".editItem")) return
-        if (isTypingTarget(activeElem) && !passthrough.includes(key)) return
+        if (isTypingTarget(activeElem) && !passthrough.includes(key) && !(e.shiftKey && key.toLowerCase() === "b")) return
 
         key = key.toLowerCase()
 
