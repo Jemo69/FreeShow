@@ -7,6 +7,11 @@ on:
     #     branches: [dev]
     workflow_dispatch:
 
+# A newer dispatch of the same ref replaces the run already in flight.
+concurrency:
+    group: playwright-${{ github.ref }}
+    cancel-in-progress: true
+
 jobs:
     test:
         # keep timeout low in case it hangs. Should run in well under a minute.
@@ -17,12 +22,15 @@ jobs:
             - uses: actions/setup-node@v4
               with:
                   node-version: 22
+                  cache: npm
             - name: Install libraries
               run: sudo apt-get install libfontconfig1-dev
             - name: Install dependencies
-              run: npm install
-            - name: Install Playwright Browsers
-              run: npx playwright install --with-deps
+              run: npm ci
+            # The only test launches Electron, so no browser binaries are needed.
+            # install-deps installs the system libraries Electron needs, nothing is downloaded.
+            - name: Install system libraries
+              run: npx playwright install-deps
             - name: Build
               run: npm run build
             - name: Run Playwright tests
