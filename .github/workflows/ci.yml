@@ -16,14 +16,12 @@ jobs:
               uses: actions/setup-node@v5
               with:
                   node-version: 22
+                  cache: npm
 
-            - name: Install libraries
-              run: |
-                  sudo apt-get update
-                  sudo apt-get install -y libfontconfig1-dev uuid-dev libltc-dev --fix-missing
-
+            # prettier and svelte-check are pure JS. Skipping lifecycle scripts avoids the
+            # Electron download and the native rebuild, and no apt packages are needed here.
             - name: Install dependencies
-              run: npm ci
+              run: npm ci --ignore-scripts
 
             # Formatting and svelte type-check currently have a pre-existing backlog, so they are
             # reported but non-blocking for now. Flip continue-on-error off once the backlog is cleared.
@@ -34,6 +32,27 @@ jobs:
             - name: Type-check (svelte)
               run: npm run test:svelte
               continue-on-error: true
+
+    build:
+        name: Build
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out Git repository
+              uses: actions/checkout@v5
+
+            - name: Install Node.js and NPM
+              uses: actions/setup-node@v5
+              with:
+                  node-version: 22
+                  cache: npm
+
+            - name: Install libraries
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libfontconfig1-dev uuid-dev libltc-dev --fix-missing
+
+            - name: Install dependencies
+              run: npm ci
 
             # Blocking gate: a broken build fails this run.
             - name: Build
