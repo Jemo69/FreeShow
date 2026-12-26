@@ -131,10 +131,20 @@ jobs:
       - name: Install dmg-license
         run: npm i dmg-license
 
-      # for some reason the build command don't continue after the rollup build
-      - name: Sleep for 3 minutes
-        run: sleep 180
+      # The build used to stop after the rollup step unless this job waited first,
+      # which cost a fixed 3 minutes on every release. Wait for actual build
+      # processes instead: continue as soon as none are left, after at most 3 minutes.
+      - name: Wait for lingering build processes
         shell: bash
+        run: |
+          for i in $(seq 1 36); do
+            if ! pgrep -f "vite|tsc|rollup|node-gyp" > /dev/null; then
+              echo "No build processes running after $(( (i - 1) * 5 ))s"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Build processes still running after 180s, continuing anyway"
 
       - name: Build and release app
         env:
