@@ -62,14 +62,17 @@ export const ndiAdapter: SenderAdapter = {
     },
 
     // NDI expects limited-range UYVY (BT.709 for HD, BT.601 for SD). GPU-converted card formats 5/6
-    // pass through as-is. Transparent outputs send BGRA so the NDI SDK handles alpha with matching colors
-    // (osr-capture has no limited-range UYVA format). Formats 1/2 are BT.601 full-range for other protocols;
-    // leave them untouched if one ever arrives so buffer stride and fourCC stay consistent.
+    // pass through as-is. Formats 1/2 are BT.601 full-range for other protocols; leave them untouched
+    // if one ever arrives so buffer stride and fourCC stay consistent.
     prepareVideo(_grandiose: any, buffer: Buffer, size: FrameSize, format: number, transparent: boolean) {
         if (format === 5 || format === 6 || format === 1 || format === 2) return { data: buffer, format }
-        if (transparent) return { data: buffer, format: 0 }
 
-        const targetFormat = ndiUyvyFormat(size.height)
+        // Transparent outputs keep BGRA (the NDI SDK handles alpha; osr-capture has no limited-range
+        // UYVA). Odd widths keep BGRA too: UYVY pixel pairs are 4 bytes, so an odd width shifts
+        // chroma pairing by two bytes per line and receivers swap U/V on alternating lines.
+        const targetFormat = transparent ? 0 : ndiUyvyFormat(size.width, size.height)
+        if (!targetFormat) return { data: buffer, format: 0 }
+
         const osr = loadOsrCapture()
         if (osr && typeof osr.convertBgraToCard === "function") {
             return { data: osr.convertBgraToCard(buffer, size.width, size.height, targetFormat), format: targetFormat }

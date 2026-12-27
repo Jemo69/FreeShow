@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { previewStreamFrameJs } from "../capture/streamFrames"
+import { ndiAdapter } from "./ndiWorker"
 import { bgraToUyvy, ndiUyvyFormat } from "./uyvy"
+
+// senderWorker refuses to load outside a worker thread; the adapter contract itself does not need one
+vi.mock("worker_threads", () => ({ parentPort: { on() {}, postMessage() {} } }))
 
 // Reference formula copied from osr-capture/src/osr_readback.h (CardCoefficients) & src/convert.cc (CardInto)
 function osrCardUyvyRef(bgra: Buffer, width: number, height: number, format: 5 | 6): Buffer {
@@ -66,12 +70,48 @@ const TEST_VECTORS: [string, number, number, number][] = [
 
 describe("ndiUyvyFormat", () => {
     it("selects BT.709 (5) for HD/UHD and BT.601 (6) for SD", () => {
-        expect(ndiUyvyFormat(480)).toBe(6)
-        expect(ndiUyvyFormat(576)).toBe(6)
-        expect(ndiUyvyFormat(719)).toBe(6)
-        expect(ndiUyvyFormat(720)).toBe(5)
-        expect(ndiUyvyFormat(1080)).toBe(5)
-        expect(ndiUyvyFormat(2160)).toBe(5)
+        expect(ndiUyvyFormat(640, 480)).toBe(6)
+        expect(ndiUyvyFormat(720, 576)).toBe(6)
+        expect(ndiUyvyFormat(1280, 719)).toBe(6)
+        expect(ndiUyvyFormat(1280, 720)).toBe(5)
+        expect(ndiUyvyFormat(1920, 1080)).toBe(5)
+        expect(ndiUyvyFormat(3840, 2160)).toBe(5)
+    })
+
+    it("returns BGRA (0) for odd widths so UYVY chroma pairing cannot drift per line", () => {
+        expect(ndiUyvyFormat(641, 480)).toBe(0)
+        expect(ndiUyvyFormat(1365, 768)).toBe(0)
+        expect(ndiUyvyFormat(1919, 1080)).toBe(0)
+    })
+})
+
+describe("ndiAdapter.prepareVideo", () => {
+    it("converts opaque even-width BGRA to limited-range UYVY", () => {
+        const buf = makeSolidBgra(255, 0, 0, 640, 480)
+        const out = ndiAdapter.prepareVideo(null, buf, { width: 640, height: 480 }, 0, false)
+        expect(out.format).toBe(6)
+        expect(out.data.length).toBe(640 * 2 * 480)
+    })
+
+    it("keeps odd-width frames as BGRA, buffer untouched", () => {
+        const buf = makeSolidBgra(255, 0, 0, 641, 480)
+        const out = ndiAdapter.prepareVideo(null, buf, { width: 641, height: 480 }, 0, false)
+        expect(out.format).toBe(0)
+        expect(out.data).toBe(buf)
+    })
+
+    it("keeps transparent frames as BGRA, buffer untouched", () => {
+        const buf = makeSolidBgra(255, 0, 0, 640, 480)
+        const out = ndiAdapter.prepareVideo(null, buf, { width: 640, height: 480 }, 0, true)
+        expect(out.format).toBe(0)
+        expect(out.data).toBe(buf)
+    })
+
+    it("passes GPU-converted formats through untouched", () => {
+        const buf = Buffer.alloc(640 * 480 * 2)
+        const out = ndiAdapter.prepareVideo(null, buf, { width: 640, height: 480 }, 5, false)
+        expect(out.format).toBe(5)
+        expect(out.data).toBe(buf)
     })
 })
 

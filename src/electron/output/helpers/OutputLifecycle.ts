@@ -1074,10 +1074,12 @@ export class OutputLifecycle {
             const memberFormat = (m: string) => {
                 const mTransparent = OutputHelper.getOutput(m)?.transparent === true
                 if (isNdiMember(m)) {
-                    // Transparent NDI sends BGRA (osr-capture has no limited-range UYVA); opaque NDI uses
-                    // limited-range BT.709 (format 5) for HD and BT.601 (format 6) for SD.
+                    // Transparent NDI sends BGRA (osr-capture has no limited-range UYVA); otherwise
+                    // limited-range UYVY: BT.709 (format 5) for HD, BT.601 (format 6) for SD, and
+                    // BGRA (format 0) for odd widths, where UYVY would swap U/V on alternating lines.
                     if (mTransparent) return 0
-                    return addon.cardFormats ? ndiUyvyFormat(memberSize(m).height) : 0
+                    const sz = memberSize(m)
+                    return addon.cardFormats ? ndiUyvyFormat(sz.width, sz.height) : 0
                 }
                 return mTransparent ? 2 : 1
             }
