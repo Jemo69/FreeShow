@@ -1,6 +1,9 @@
 // NDI UYVY (4:2:2) expects limited-range BT.709 for HD (height >= 720) and BT.601 for SD,
 // matching streamFrames.ts and osr-capture's PreviewFrame and card formats 5 and 6.
-export function ndiUyvyFormat(height: number): 5 | 6 {
+// UYVY packs pixel pairs into 4-byte groups, so an odd width shifts chroma pairing by two bytes
+// on every line and receivers swap U/V on alternating lines; those widths stay BGRA (format 0).
+export function ndiUyvyFormat(width: number, height: number): 0 | 5 | 6 {
+    if (width % 2) return 0
     return height >= 720 ? 5 : 6
 }
 
