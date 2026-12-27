@@ -948,7 +948,8 @@ const slideDrop = {
         // start timer layout
         const layout = { actions: { slideActions: [{ triggers: ["start_slide_timers"] }] } }
         const layouts = slides.map(({ id }, i) => {
-            if (get(timers)[drag.data[i]?.id]?.type === "counter") return { id, ...layout }
+            const type = get(timers)[drag.data[i]?.id]?.type
+            if (type === "counter" || type === "schedule") return { id, ...layout }
             return { id }
         })
 

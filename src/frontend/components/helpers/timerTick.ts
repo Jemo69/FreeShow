@@ -8,7 +8,7 @@ import { send } from "../../utils/request"
 import { actionData } from "../actions/actionData"
 import { customActionActivation, runAction } from "../actions/actions"
 import { sortByClosestMatch } from "../actions/apiHelper"
-import { getCurrentTimerValue, getTimerDynamicValue, playPauseGlobal } from "../drawer/timers/timers"
+import { getCurrentTimerValue, getTimerDynamicValue, playPauseGlobal, syncScheduleCursor } from "../drawer/timers/timers"
 import { getDynamicValue } from "../edit/scripts/itemHelpers"
 import { initPcoLiveSync } from "../../utils/pcoLiveSync"
 import { clone, keysToID, sortByTime } from "./array"
@@ -24,18 +24,35 @@ let customInterval = INTERVAL
 export function startTimer() {
     if (!isMainWindow()) return
     // if (!get(activeTimers).length || timeout) return
-    if (!get(activeTimers).filter((a) => a.paused !== true).length || timeout) return
+    if (!get(activeTimers).filter((a) => a.paused !== true && a.type !== "schedule").length || timeout) return
 
     if (timeout) clearTimeout(timeout)
     timeout = setTimeout(() => {
-        activeTimers.update((timers) => clone(timers).map(increment))
-
-        // send(OUTPUT, ["ACTIVE_TIMERS"], get(activeTimers))
-        send(STAGE, ["ACTIVE_TIMERS"], get(activeTimers))
+        tickActiveTimers()
 
         timeout = null
         startTimer()
     }, customInterval)
+}
+
+/** One tick: advance every active timer, sync schedule cursors of ended children, tell the stage. */
+export function tickActiveTimers() {
+    const ended: string[] = []
+    let calibrated = false
+    activeTimers.update((active) =>
+        clone(active).map((timer, i) =>
+            increment(timer, i, ended, () => {
+                if (calibrated) return false
+                calibrated = true
+                return true
+            })
+        )
+    )
+    // natural completion pauses the child for status display, but is not an operator pause
+    ended.forEach((childId) => syncScheduleCursor(childId, false, false, true))
+
+    // send(OUTPUT, ["ACTIVE_TIMERS"], get(activeTimers))
+    send(STAGE, ["ACTIVE_TIMERS"], get(activeTimers))
 }
 
 export function startTimerByName(name: string) {
@@ -63,9 +80,12 @@ export function stopTimers() {
     }, 50)
 }
 
-function increment(timer: { id: string; start: number; end: number; [key: string]: any }, i: number) {
+function increment(timer: { id: string; start: number; end: number; [key: string]: any }, i: number, ended: string[] = [], calibrate: () => boolean = () => i === 0) {
     // PCO Live timers update via pcoLiveSync
     if (timer.pcoLive) return timer
+
+    // schedule entries only track which child is current, the child ticks itself
+    if (timer.type === "schedule") return timer
 
     if (timer.paused) {
         // has ended
@@ -81,7 +101,10 @@ function increment(timer: { id: string; start: number; end: number; [key: string
     const endTime = timer.endDynamic !== undefined ? (getTimerDynamicValue(timer.endDynamic) ?? 0) : timer.end || 0
 
     if (startTime < endTime ? timer.currentTime >= endTime && timer.currentTime < endTime + 1 : timer.currentTime <= endTime && timer.currentTime > endTime - 1) {
-        if (!timer.overflow) timer.paused = true
+        if (!timer.overflow) {
+            timer.paused = true
+            ended.push(timer.id)
+        }
 
         // ended
         checkNextAfterMedia(timer.id, "timer")
@@ -102,8 +125,8 @@ function increment(timer: { id: string; start: number; end: number; [key: string
     const difference = currentTime - timer.startTime
     const timerShouldBe = Math.floor(difference / 1000) + 1
 
-    // prevent interval time increasing more and more
-    if (i === 0) {
+    // prevent interval time increasing more and more (first entry that actually ticks)
+    if (calibrate()) {
         const preciseTime = (timerShouldBe - 1) * 1000
         const differenceMs = difference - preciseTime
         customInterval = Math.max(500, INTERVAL - differenceMs)
@@ -237,7 +260,8 @@ export function checkTimers() {
     initPcoLiveSync(get(timers))
 
     Object.entries(get(timers)).forEach(([id, timer]) => {
-        if (timer.type === "counter" || timer.type === "pco_live") return
+        // schedules tick through their child timer, which is checked on its own
+        if (timer.type === "counter" || timer.type === "pco_live" || timer.type === "schedule") return
 
         const time = getCurrentTimerValue({ ...timer, overflow: true }, {}, new Date())
 

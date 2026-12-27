@@ -1,8 +1,8 @@
 <script lang="ts">
     import { onDestroy } from "svelte"
-    import type { Item } from "../../../types/Show"
+    import type { Item, Timer as ShowTimer } from "../../../types/Show"
     import { getStyles } from "../../common/util/style"
-    import { getCurrentTimerValue, joinTimeBig } from "../../common/util/time"
+    import { getActiveScheduleChild, getCurrentTimerValue, joinTimeBig } from "../../common/util/time"
     import { activeTimers, timers } from "../util/stores"
 
     export let item: null | Item = null
@@ -23,32 +23,36 @@
     $: if (timer?.type) currentTime = getCurrentTimerValue(timer, ref, today, $activeTimers)
     else currentTime = 0
 
-    $: min = Math.min(timer.start || 0, timer.end || 0)
-    $: max = Math.max(timer.start || 0, timer.end || 0)
-    $: percentage = Math.max(0, Math.min(100, ((currentTime - min) / (max - min)) * 100))
+    // a schedule display takes its bounds/warning/overflow from the child currently showing
+    let displayTimer: ShowTimer = {} as ShowTimer
+    $: displayTimer = (timer?.type === "schedule" ? ($timers, $activeTimers, getActiveScheduleChild(id, $activeTimers)) : timer) || ({} as ShowTimer)
+
+    $: min = Math.min(displayTimer.start || 0, displayTimer.end || 0)
+    $: max = Math.max(displayTimer.start || 0, displayTimer.end || 0)
+    $: percentage = max === min ? 100 : Math.max(0, Math.min(100, ((currentTime - min) / (max - min)) * 100))
     $: itemColor = getStyles(item?.style)?.color || "#ffffff"
 
-    $: overflow = !!timer.overflow && getTimerOverflow(currentTime)
-    $: negative = (timer?.start || 0) > (timer?.end || 0) || currentTime < 0
+    $: overflow = !!displayTimer.overflow && getTimerOverflow(currentTime)
+    $: negative = (displayTimer.start || 0) > (displayTimer.end || 0) || currentTime < 0
 
     function getTimerOverflow(time: number, offset = 0) {
         if (currentTime < 0) return true
-        if (timer.type !== "counter") return false
+        if (displayTimer.type !== "counter") return false
 
-        let start = timer.start || 0
-        let end = timer.end || 0
+        let start = displayTimer.start || 0
+        let end = displayTimer.end || 0
 
         if (start < end) return time + offset > end
         return time - offset < end
     }
 
-    $: shouldWarn = !!timer.warn && getTimerOverflow(currentTime, (timer.warnOffset || 30) + 1)
+    $: shouldWarn = !!displayTimer.warn && getTimerOverflow(currentTime, (displayTimer.warnOffset || 30) + 1)
 
     // BLINKING WHEN OVERFLOWING
 
     // don't blink if paused?
     let blinkingInterval: NodeJS.Timeout | null = null
-    $: if (shouldWarn && !overflow && timer.warnFlash) startBlinking()
+    $: if (shouldWarn && !overflow && displayTimer.warnFlash) startBlinking()
     else stopBlinking()
     onDestroy(stopBlinking)
 
@@ -76,7 +80,7 @@
     <div class="circle" class:mask={item?.timer?.circleMask} style="--percentage: {percentage};--color: {itemColor};" />
 {:else}
     <div class="align autoFontSize" style="{style}{(item?.align || '').replaceAll('text-align', 'justify-content')}">
-        <div style="display: flex;white-space: nowrap;{overflow ? 'color: ' + (timer.overflowColor || '#FF4136') + ';' : shouldWarn ? 'color: ' + (timer.warnColor || '#FF8000') + ';' : ''}">
+        <div style="display: flex;white-space: nowrap;{overflow ? 'color: ' + (displayTimer.overflowColor || '#FF4136') + ';' : shouldWarn ? 'color: ' + (displayTimer.warnColor || '#FF8000') + ';' : ''}">
             {#if !blinkingOff}
                 {#if overflow && negative}
                     <span>-</span>

@@ -70,7 +70,7 @@ export function addItem(type: ItemType, id: string | null = null, options: any =
     else if (type === "timer") {
         const timerId = options.timer?.id || sortByName(keysToID(get(timers)))[0]?.id || createNewTimer()
         newData.timer = { id: timerId, ...get(timers)[timerId] }
-        if (get(timers)[timerId]?.type === "counter") addSlideAction(get(activeEdit).slide ?? -1, "start_slide_timers")
+        if (get(timers)[timerId]?.type === "counter" || get(timers)[timerId]?.type === "schedule") addSlideAction(get(activeEdit).slide ?? -1, "start_slide_timers")
     } else if (type === "clock") newData.clock = { type: "digital", dateFormat: "none", showTime: true, seconds: false }
     else if (type === "weather") {
         newData.weather = {}

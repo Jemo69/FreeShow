@@ -1,7 +1,7 @@
 import { get } from "svelte/store"
 import type { Time } from "../../../types/Main"
 import type { Timer } from "../../../types/Show"
-import { activeTimers, events } from "../../stage/util/stores"
+import { activeTimers, events, timers } from "../../stage/util/stores"
 
 export const padString = (a: number) => a.toString().padStart(2, "0")
 
@@ -71,10 +71,32 @@ export function dateToString(date: Date, full: boolean = false): string {
 
 // TIMER
 
-export function getCurrentTimerValue(timer: Timer, ref: any, today: Date, updater = get(activeTimers)) {
+function getScheduleChildId(timer: Timer, ref: any, updater: any[]) {
+    const ids = timer.timers || []
+    if (!ids.length) return null
+    const start = Math.min(updater.find((a) => a.id === ref.id)?.scheduleIndex ?? 0, ids.length - 1)
+    for (let i = Math.max(start, 0); i < ids.length; i++) {
+        const child = ids[i] ? get(timers)[ids[i]] : null
+        if (child && child.type !== "schedule") return ids[i]
+    }
+    return null
+}
+
+export function getActiveScheduleChild(id: string, updater: any[] = get(activeTimers)): Timer | undefined {
+    const schedule = get(timers)[id]
+    if (schedule?.type !== "schedule") return undefined
+    const childId = getScheduleChildId(schedule, { id }, updater)
+    return childId ? get(timers)[childId] : undefined
+}
+
+export function getCurrentTimerValue(timer: Timer, ref: any, today: Date, updater = get(activeTimers)): number {
     let currentTime: number = 0
 
-    if (timer.type === "counter" || timer.type === "pco_live") {
+    if (timer.type === "schedule") {
+        const childId = getScheduleChildId(timer, ref, updater)
+        const child = childId ? get(timers)[childId] : null
+        return child && childId ? getCurrentTimerValue(child, { id: childId }, today, updater) : 0
+    } else if (timer.type === "counter" || timer.type === "pco_live") {
         currentTime = updater.filter((a) => a.id === ref.id)[0]?.currentTime
         if (typeof currentTime !== "number") currentTime = timer.type === "pco_live" ? 0 : timer.start!
     } else if (timer.type === "clock") {
