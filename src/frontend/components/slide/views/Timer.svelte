@@ -1,8 +1,8 @@
 <script lang="ts">
     import { onDestroy } from "svelte"
-    import type { Item } from "../../../../types/Show"
+    import type { Item, Timer as ShowTimer } from "../../../../types/Show"
     import { activeDrawerTab, activeTimers, drawer, timers } from "../../../stores"
-    import { getCurrentTimerValue } from "../../drawer/timers/timers"
+    import { getCurrentTimerValue, getActiveScheduleChild, getScheduleChildId } from "../../drawer/timers/timers"
     import { setDrawerTabData } from "../../helpers/historyHelpers"
     import { getStyles } from "../../helpers/style"
     // import { blur } from "svelte/transition"
@@ -60,23 +60,27 @@
     $: if (timer?.type) currentTime = getCurrentTimerValue(timer, ref, today, $activeTimers, updateDynamic)
     else currentTime = 0
 
-    $: min = Math.min(timer.start || 0, timer.end || 0)
-    $: max = Math.max(timer.start || 0, timer.end || 0)
-    $: percentage = Math.max(0, Math.min(100, ((currentTime - min) / (max - min)) * 100))
+    // a schedule display takes its bounds/warning/overflow from the child currently showing
+    let displayTimer: ShowTimer = {} as ShowTimer
+    $: displayTimer = (timer?.type === "schedule" ? ($timers, $activeTimers, getActiveScheduleChild(id, $activeTimers)) : timer) || ({} as ShowTimer)
+
+    $: min = Math.min(displayTimer.start || 0, displayTimer.end || 0)
+    $: max = Math.max(displayTimer.start || 0, displayTimer.end || 0)
+    $: percentage = max === min ? 100 : Math.max(0, Math.min(100, ((currentTime - min) / (max - min)) * 100))
     $: itemColor = getStyles(item?.style)?.color || "#ffffff"
 
-    $: overflow = timer.overflow && getTimerOverflow(currentTime)
-    $: negative = (timer?.start || 0) > (timer?.end || 0) || currentTime < 0
+    $: overflow = displayTimer.overflow && getTimerOverflow(currentTime)
+    $: negative = (displayTimer.start || 0) > (displayTimer.end || 0) || currentTime < 0
 
     function getTimerOverflow(time: number, offset = 0) {
         if (currentTime < 0) return true
-        if (timer.type !== "counter") {
+        if (displayTimer.type !== "counter") {
             // For clock/event timers, check if remaining time is within offset
             return time <= offset
         }
 
-        let start = timer.start || 0
-        let end = timer.end || 0
+        let start = displayTimer.start || 0
+        let end = displayTimer.end || 0
 
         if (start < end) return time + offset > end
         return time - offset < end
@@ -92,13 +96,13 @@
         if ($drawer.height <= 40) drawer.set({ height: $drawer.stored || 300, stored: null })
     }
 
-    $: shouldWarn = !!timer.warn && getTimerOverflow(currentTime, (timer.warnOffset || 30) + 1)
+    $: shouldWarn = !!displayTimer.warn && getTimerOverflow(currentTime, (displayTimer.warnOffset || 30) + 1)
 
     // BLINKING WHEN OVERFLOWING
 
     // don't blink if paused?
     let blinkingInterval: NodeJS.Timeout | null = null
-    $: if (shouldWarn && !overflow && timer.warnFlash) startBlinking()
+    $: if (shouldWarn && !overflow && displayTimer.warnFlash) startBlinking()
     else stopBlinking()
     onDestroy(stopBlinking)
 
@@ -120,10 +124,11 @@
     }
 
     $: playingTimer = $activeTimers.filter((a) => a.id === ref.id)[0]
-    $: isPaused = playingTimer?.paused
+    $: childIdForDisplay = timer?.type === "schedule" ? getScheduleChildId(timer, ref, $activeTimers) : null
+    $: isPaused = timer?.type === "schedule" ? (displayTimer.type === "counter" ? $activeTimers.find((a) => a.id === childIdForDisplay)?.paused === true : false) : playingTimer?.paused
 
     // DYNAMIC VALUES
-    $: hasDynamicValues = timer.startDynamic !== undefined || timer.endDynamic !== undefined
+    $: hasDynamicValues = timer.startDynamic !== undefined || timer.endDynamic !== undefined || displayTimer.startDynamic !== undefined || displayTimer.endDynamic !== undefined
 
     // only update if text contains dynamic values
     $: if (hasDynamicValues) startInterval()
@@ -153,7 +158,7 @@
     <div class="circle" class:mask={item?.timer?.circleMask} style="--percentage: {percentage};--color: {itemColor};" on:dblclick={openInDrawer} />
 {:else}
     <div class="align autoFontSize" style="{style}{item?.alignX ? '' : (item?.align || 'justify-content: center;').replaceAll('text-align', 'justify-content')}" on:dblclick={openInDrawer}>
-        <div style="display: flex;white-space: nowrap;{overflow ? 'color: ' + (timer.overflowColor || '#FF4136') + ';' : shouldWarn ? 'color: ' + (timer.warnColor || '#FF8000') + ';' : ''}">
+        <div style="display: flex;white-space: nowrap;{overflow ? 'color: ' + (displayTimer.overflowColor || '#FF4136') + ';' : shouldWarn ? 'color: ' + (displayTimer.warnColor || '#FF8000') + ';' : ''}">
             {#if !shouldWarn || isPaused || !blinkingOff}
                 {#if overflow && negative}
                     <span>-</span>

@@ -6,6 +6,7 @@ import type { DropData, Selected, Variable } from "../../../types/Main"
 import { clearAudio } from "../../audio/audioFading"
 import { AudioPlayer } from "../../audio/audioPlayer"
 import { AudioPlaylist } from "../../audio/audioPlaylist"
+import { broadcastActiveTimers, getCurrentTimerValue, getScheduleChildId, isChildSharedWithSchedule, isTimerPlaying, pauseScheduleTimer, reconcileSchedule, resetTimer, syncScheduleCursor } from "../drawer/timers/timers"
 import { activeDrawerTab, activeEdit, activePage, activeProject, activeShow, activeTimers, audioPlaylists, draw, drawSettings, drawTool, folders, groupNumbers, groups, media, openScripture, outLocked, outputs, overlays, pdfImports, playingAudio, playingMetronome, projects, refreshEditSlide, selected, shows, showsCache, sortedShowsList, special, styles, timers, variables, volume } from "../../stores"
 import { newToast } from "../../utils/common"
 import { send } from "../../utils/request"
@@ -315,6 +316,10 @@ export function startPlaylistByName(name: string) {
 export function editTimer(data: API_edit_timer) {
     if (!data?.id || !data.key || data.value === undefined) return
 
+    const beforeType = get(timers)[data.id]?.type
+    const oldIds = beforeType === "schedule" ? get(timers)[data.id].timers : undefined
+    const isActive = get(activeTimers).some((a) => a.id === data.id)
+
     timers.update((a) => {
         if (!a[data.id]) return a
 
@@ -323,6 +328,25 @@ export function editTimer(data: API_edit_timer) {
 
         return a
     })
+
+    const after = get(timers)[data.id]
+    if (!isActive || !beforeType || !after) return
+
+    if (data.key === "type" && beforeType !== after.type) {
+        // switching an active timer's type invalidates its active entry (cursor or counter)
+        if (beforeType === "schedule" && oldIds) {
+            const cursor = get(activeTimers).find((a) => a.id === data.id)?.scheduleIndex ?? 0
+            const currentChildId = oldIds.slice(cursor).find((tid) => {
+                const t = tid ? get(timers)[tid] : null
+                return t && t.type !== "schedule"
+            })
+            if (currentChildId && get(timers)[currentChildId]?.type === "counter" && !isChildSharedWithSchedule(currentChildId, data.id)) resetTimer(currentChildId)
+        }
+        resetTimer(data.id)
+        broadcastActiveTimers()
+    } else if (data.key === "timers" && beforeType === "schedule" && oldIds && Array.isArray(after.timers) && oldIds.join("|") !== after.timers.join("|")) {
+        reconcileSchedule(data.id, oldIds)
+    }
 }
 
 /// FUNCTIONS
@@ -420,13 +444,18 @@ export function getTimersDetailed() {
     const allTimers = get(timers)
     const activeTimersList = get(activeTimers)
 
-    return keysToID(allTimers).map((timer) => ({
-        ...timer,
-        name: timer.name || "",
-        isActive: activeTimersList.some((activeTimer) => activeTimer.id === timer.id),
-        currentTime: activeTimersList.find((activeTimer) => activeTimer.id === timer.id)?.currentTime,
-        paused: activeTimersList.find((activeTimer) => activeTimer.id === timer.id)?.paused
-    }))
+    return keysToID(allTimers).map((timer) => {
+        const active = activeTimersList.find((activeTimer) => activeTimer.id === timer.id)
+        const isSchedule = timer.type === "schedule"
+        return {
+            ...timer,
+            name: timer.name || "",
+            isActive: !!active,
+            // a schedule reports its current child's value/state, its cursor has no currentTime of its own
+            currentTime: isSchedule ? (active ? getCurrentTimerValue(timer, { id: timer.id }, new Date(), activeTimersList) : undefined) : active?.currentTime,
+            paused: isSchedule ? (active ? !isTimerPlaying(timer, timer.id) : undefined) : active?.paused
+        }
+    })
 }
 
 export function pauseTimerById(id: string) {
@@ -434,6 +463,12 @@ export function pauseTimerById(id: string) {
 
     const timer = get(timers)[id]
     if (!timer) return
+
+    // pausing a schedule pauses its current child (cursor + stage handled there)
+    if (timer.type === "schedule") {
+        pauseScheduleTimer(id)
+        return
+    }
 
     // Set the specific timer to paused (similar to pauseAllTimers but for one timer)
     activeTimers.update((active) => {
@@ -443,6 +478,8 @@ export function pauseTimerById(id: string) {
         }
         return active
     })
+
+    syncScheduleCursor(id)
 }
 
 export function pauseTimerByName(name: string) {
@@ -462,11 +499,18 @@ export function stopTimerById(id: string) {
     const timer = get(timers)[id]
     if (!timer) return
 
+    // stopping a schedule also stops its current child
+    if (timer.type === "schedule") {
+        resetTimer(id)
+        return
+    }
+
     // Remove from active timers completely (this stops and resets the timer)
     // This is the same as the existing resetTimer function
     activeTimers.update((a) => {
         return a.filter((activeTimer) => activeTimer.id !== id)
     })
+    syncScheduleCursor(id, true)
 }
 
 export function stopTimerByName(name: string) {
@@ -752,10 +796,17 @@ export function updateVolumeValues(value: number | undefined | "local") {
 export function timerSeekTo(data: API_seek) {
     if (get(outLocked)) return
 
-    const timerId = data.id || get(activeTimers)[0]?.id
-    const currentTimer = get(timers)[timerId]
+    let timerId = data.id || get(activeTimers)[0]?.id
+    let currentTimer = get(timers)[timerId]
+    // seeking a running schedule seeks its current child, not the cursor entry
+    if (currentTimer?.type === "schedule") {
+        const childId = getScheduleChildId(currentTimer, { id: timerId })
+        if (!childId) return
+        timerId = childId
+        currentTimer = get(timers)[timerId]
+    }
     const time = data.seconds
-    if (!currentTimer) return
+    if (!currentTimer || currentTimer.type !== "counter") return
 
     activeTimers.update((a) => {
         const index = a.findIndex((timer) => timer.id === timerId)

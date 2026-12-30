@@ -14,7 +14,7 @@
     import Timer from "../../slide/views/Timer.svelte"
     import Center from "../../system/Center.svelte"
     import SelectElem from "../../system/SelectElem.svelte"
-    import { getCurrentTimerValue, getTimerDynamicValue, playPauseGlobal, resetTimer } from "./timers"
+    import { getCurrentTimerValue, getTimerDynamicValue, getActiveScheduleChild, getScheduleChildId, isTimerPlaying, nextSchedule, playPauseGlobal, resetTimer } from "./timers"
     import { openDrawer } from "../../edit/scripts/edit"
 
     export let searchValue
@@ -24,9 +24,9 @@
     const readOnly = profile.global === "read"
 
     // $: sortedTimers = getSortedTimers($timers)
-    const typeOrder = { counter: 1, clock: 2, event: 3, pco_live: 4 }
+    const typeOrder = { counter: 1, clock: 2, event: 3, pco_live: 4, schedule: 5 }
     $: sortedTimers = sortByName(keysToID(clone($timers)), "name", true)
-        .filter((a) => (onlyPlaying ? (a.type === "counter" || a.type === "pco_live") && $activeTimers.some((at) => a.id === at.id) : true))
+        .filter((a) => (onlyPlaying ? (a.type === "counter" || a.type === "pco_live" || a.type === "schedule") && $activeTimers.some((at) => a.id === at.id) : true))
         .sort((a, b) => typeOrder[a.type] - typeOrder[b.type])
     $: filteredTimersTags = sortedTimers.filter((a) => !$activeTimerTagFilter.length || (a.tags?.length && !$activeTimerTagFilter.find((tagId) => !a.tags?.includes(tagId)))).filter((a) => !a.tags?.some((tagId) => profile[tagId] === "none"))
     $: sortedTimersWithProject = filteredTimersTags.sort((a, b) => (list.includes(a.id) && !list.includes(b.id) ? -1 : 1))
@@ -83,7 +83,8 @@
         counter: "timer.from_to",
         clock: "timer.to_time",
         event: "timer.to_event",
-        pco_live: "PCO Live"
+        pco_live: "PCO Live",
+        schedule: "timer.schedule"
     }
 
     function keydown(e: KeyboardEvent) {
@@ -110,7 +111,7 @@
             {@const isReadOnly = readOnly || timer.tags?.some((tagId) => profile[tagId] === "read")}
             {@const title = timer.type === filteredTimers[i - 1]?.type ? "" : timer.type}
             {@const isActive = $activeTimers.find((a) => a.id === timer.id)}
-            {@const isPlaying = timer.type !== "counter" || $activeTimers.find((a) => a.id === timer.id && a.paused !== true)}
+            {@const isPlaying = isTimerPlaying(timer, timer.id, $activeTimers)}
             {@const startTime = timer.startDynamic !== undefined ? (getTimerDynamicValue(timer.startDynamic) ?? 0) : timer.start || 0}
             {@const endTime = timer.endDynamic !== undefined ? (getTimerDynamicValue(timer.endDynamic) ?? 0) : timer.end || 0}
 
@@ -120,10 +121,13 @@
                 <h5>{translateText(timerTypeNames[title])}</h5>
             {/if}
 
+            {@const scheduleChild = timer.type === "schedule" ? getActiveScheduleChild(timer.id, $activeTimers) : null}
+            {@const canToggle = timer.type === "counter" || (timer.type === "schedule" && (isActive ? scheduleChild?.type === "counter" : !!scheduleChild && scheduleChild.type !== "schedule"))}
+
             <SelectElem id="global_timer" data={timer} draggable={!onlyPlaying} selectable={!onlyPlaying}>
                 <div class:outline={!onlyPlaying && isActive} class:project={list.includes(timer.id)} class={onlyPlaying ? "" : `context #global_timer${isReadOnly ? "_readonly" : ""}`} style="display: flex;justify-content: space-between;padding: 3px;">
                     <div style="display: flex;{onlyPlaying ? '' : 'width: 50%;'}">
-                        <Button disabled={isReadOnly || timer.type !== "counter"} on:click={() => playPauseGlobal(timer.id, timer)} title={translateText(isPlaying ? "media.pause" : "media.play")}>
+                        <Button disabled={isReadOnly || !canToggle} on:click={() => playPauseGlobal(timer.id, timer)} title={translateText(isPlaying ? "media.pause" : "media.play")}>
                             <Icon id={isPlaying ? "pause" : "play"} white={!isPlaying} />
                         </Button>
                         {#if !onlyPlaying}
@@ -152,18 +156,31 @@
                                 <span class="end" style="opacity: 0.6;font-size: 0.8em;align-self: center;margin-left: 5px;">
                                     {joinTime(secondsToTime(endTime))}
                                 </span>
+                            {:else if timer.type === "schedule" && scheduleChild}
+                                <span class="end" style="opacity: 0.6;font-size: 0.8em;align-self: center;margin-left: 5px;max-width: {onlyPlaying ? '3em' : '140px'};overflow: hidden;text-overflow: ellipsis;white-space: nowrap;" data-title={scheduleChild.name}>
+                                    {Math.max((timer.timers || []).indexOf(getScheduleChildId(timer, { id: timer.id }, $activeTimers) || "") + 1, 1)}/{(timer.timers || []).length}{#if !onlyPlaying}
+                                        · {scheduleChild.name || translateText("main.unnamed")}{/if}
+                                </span>
                             {/if}
                         </span>
 
-                        {#if timer.type === "counter" && isActive}
-                            {@const currentVal = getCurrentValue(timer, { id: timer.id }, $activeTimers)}
-                            {@const minVal = Math.min(startTime, endTime)}
-                            {@const maxVal = Math.max(startTime, endTime)}
-                            {@const delta = currentVal < 60 ? 10 : 60}
+                        {#if (timer.type === "counter" || timer.type === "schedule") && isActive}
+                            {#if timer.type === "schedule"}
+                                <Button on:click={() => nextSchedule(timer.id)} title={translateText("timer.next")} disabled={isReadOnly}>
+                                    <Icon id="next" white={!isPlaying} />
+                                </Button>
+                            {/if}
 
-                            {#if !onlyPlaying}
-                                <Button disabled={isReadOnly || currentVal >= maxVal} on:click={() => adjustTimer(delta, { id: timer.id }, minVal, maxVal)} title={delta === 10 ? "-10 sec" : "-1 min"}>{delta === 10 ? "-10s" : "-1m"}</Button>
-                                <Button disabled={isReadOnly || currentVal <= minVal} on:click={() => adjustTimer(-delta, { id: timer.id }, minVal, maxVal)} title={delta === 10 ? "+10 sec" : "+1 min"}>{delta === 10 ? "+10s" : "+1m"}</Button>
+                            {#if timer.type === "counter"}
+                                {@const currentVal = getCurrentValue(timer, { id: timer.id }, $activeTimers)}
+                                {@const minVal = Math.min(startTime, endTime)}
+                                {@const maxVal = Math.max(startTime, endTime)}
+                                {@const delta = currentVal < 60 ? 10 : 60}
+
+                                {#if !onlyPlaying}
+                                    <Button disabled={isReadOnly || currentVal >= maxVal} on:click={() => adjustTimer(delta, { id: timer.id }, minVal, maxVal)} title={delta === 10 ? "-10 sec" : "-1 min"}>{delta === 10 ? "-10s" : "-1m"}</Button>
+                                    <Button disabled={isReadOnly || currentVal <= minVal} on:click={() => adjustTimer(-delta, { id: timer.id }, minVal, maxVal)} title={delta === 10 ? "+10 sec" : "+1 min"}>{delta === 10 ? "+10s" : "+1m"}</Button>
+                                {/if}
                             {/if}
 
                             <Button on:click={() => resetTimer(timer.id)} title={translateText("media.stop")} disabled={isReadOnly || !isActive}>

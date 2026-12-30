@@ -8,6 +8,7 @@
     import { history } from "../../helpers/history"
     import { getExtension, getMediaType } from "../../helpers/media"
     import { getAllEnabledOutputs } from "../../helpers/output"
+    import { getActiveScheduleChild } from "../../drawer/timers/timers"
     import { getCustomMetadata, getLayoutRef, initializeMetadata } from "../../helpers/show"
     import { _show } from "../../helpers/shows"
     import { getStyles } from "../../helpers/style"
@@ -284,7 +285,8 @@
     $: if (id === "timer" && item) {
         setBoxInputValue(box, "default", "timer.circleMask", "hidden", item.timer?.viewType !== "circle")
         const timer = $timers[item.timer?.id || ""]
-        const timerLength = Math.abs((timer?.start || 0) - (timer?.end || 0))
+        const displayTimer = timer?.type === "schedule" ? getActiveScheduleChild(item.timer?.id || "") || timer : timer
+        const timerLength = Math.abs((displayTimer?.start || 0) - (displayTimer?.end || 0))
         setBoxInputValue(box, "default", "timer.showHours", "value", item.timer?.showHours !== false)
         setBoxInputValue(box, "default", "timer.showHours", "hidden", (item.timer?.viewType || "time") !== "time" || timerLength < 3600)
         setBoxInputValue(box, "default", "timer.padding", "value", item.timer?.padding !== false)

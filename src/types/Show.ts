@@ -198,7 +198,7 @@ export interface ShowGroup {
 export interface Timer {
     id?: string
     name: string
-    type: "counter" | "clock" | "event" | "pco_live"
+    type: "counter" | "clock" | "event" | "pco_live" | "schedule"
     viewType?: "time" | "line" | "circle"
     circleMask?: boolean
     showHours?: boolean // use just minutes or minutes and hours
@@ -208,6 +208,9 @@ export interface Timer {
     endDynamic?: string
     event?: string
     time?: string
+
+    // schedule: ordered timer ids, stepped through manually with "next"
+    timers?: string[]
 
     // PCO Live
     pco?: {

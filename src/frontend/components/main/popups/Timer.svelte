@@ -2,10 +2,12 @@
     import { onDestroy, onMount } from "svelte"
     import { uid } from "uid"
     import type { Timer } from "../../../../types/Show"
-    import { contentProviderData, events, providerConnections, timers, drawerTabsData } from "../../../stores"
+    import { activeTimers, contentProviderData, events, providerConnections, timers, drawerTabsData } from "../../../stores"
+    import { get } from "svelte/store"
     import { translateText } from "../../../utils/language"
     import { getDateString } from "../../drawer/calendar/calendar"
-    import { getTimer, getTimerDynamicValue } from "../../drawer/timers/timers"
+    import { getTimer, getTimerDynamicValue, isChildSharedWithSchedule, reconcileSchedule, resetTimer } from "../../drawer/timers/timers"
+    import { keysToID, sortByName } from "../../helpers/array"
     import T from "../../helpers/T.svelte"
     import { deselect, getSelected } from "../../helpers/select"
     import { secondsToTime } from "../../helpers/time"
@@ -37,6 +39,7 @@
         { id: "counter", name: translateText("timer.from_to"), translate: true, icon: "timer" },
         { id: "clock", name: translateText("timer.to_time"), translate: true, icon: "clock" },
         { id: "event", name: translateText("timer.to_event"), translate: true, icon: "calendar" },
+        { id: "schedule", name: translateText("timer.schedule"), translate: true, icon: "playlist" },
         // only show when connected to Planning Center
         ...($providerConnections.planningcenter ? [{ id: "pco_live", name: "PCO Live", icon: "list" }] : [])
     ]
@@ -94,7 +97,8 @@
         counter: translateText("timer.counter"),
         clock: translateText("timer.time"),
         event: translateText("timer.event"),
-        pco_live: "PCO Live"
+        pco_live: "PCO Live",
+        schedule: translateText("timer.schedule")
     }
     $: if (timer.event && eventList.length) updateEventName()
     const updateEventName = () => (timerNames.event = eventList.find((a) => a.id === timer.event)?.name)
@@ -138,10 +142,31 @@
             }
         }
 
+        const previous = get(timers)[id]
+        const oldIds = previous?.type === "schedule" ? previous.timers : undefined
+        const nextTimer = getNewTimer()
+        const newIds = nextTimer.timers
         timers.update((a) => {
-            a[id] = getNewTimer()
+            a[id] = nextTimer
             return a
         })
+
+        if (!doesNotExist && get(activeTimers).some((a) => a.id === id)) {
+            if (previous?.type !== nextTimer.type) {
+                // type changed while active: stop only the old schedule's unshared current child, then stop the stale entry
+                if (oldIds) {
+                    const cursor = get(activeTimers).find((a) => a.id === id)?.scheduleIndex ?? 0
+                    const currentChildId = oldIds.slice(cursor).find((tid) => {
+                        const t = tid ? get(timers)[tid] : null
+                        return t && t.type !== "schedule"
+                    })
+                    if (currentChildId && get(timers)[currentChildId]?.type === "counter" && !isChildSharedWithSchedule(currentChildId, id)) resetTimer(currentChildId)
+                }
+                resetTimer(id)
+            } else if (oldIds && newIds && oldIds.join("|") !== newIds.join("|")) {
+                reconcileSchedule(id, oldIds)
+            }
+        }
 
         if (doesNotExist) {
             currentTimer = { id }
@@ -157,6 +182,7 @@
         if (timer.tags) newTimer.tags = timer.tags
         if (timer.type === "event") newTimer.event = timer.event
         else if (timer.type === "clock") newTimer.time = timer.time || "12:00"
+        else if (timer.type === "schedule") newTimer.timers = (timer.timers || []).filter((id) => $timers[id] && $timers[id].type !== "schedule")
         else if (timer.type === "pco_live") {
             newTimer.pco = { serviceTypeId: timer.pco?.serviceTypeId || "", planId: timer.pco?.planId || "", countdownType: timer.pco?.countdownType || "end_on_time" }
         } else {
@@ -167,16 +193,18 @@
             if (timer.endDynamic) newTimer.endDynamic = timer.endDynamic
         }
 
-        if (timer.warn) {
-            newTimer.warn = true
-            newTimer.warnOffset = timer.warnOffset || 30
-            newTimer.warnColor = timer.warnColor || "#FF8000"
-            newTimer.warnFlash = !!timer.warnFlash
-        }
-        if (timer.overflow) {
-            newTimer.overflow = true
-            newTimer.overflowColor = timer.overflowColor || "#FF4136"
-            // newTimer.overflowFlash = timer.overflowFlash
+        if (timer.type !== "schedule") {
+            if (timer.warn) {
+                newTimer.warn = true
+                newTimer.warnOffset = timer.warnOffset || 30
+                newTimer.warnColor = timer.warnColor || "#FF8000"
+                newTimer.warnFlash = !!timer.warnFlash
+            }
+            if (timer.overflow) {
+                newTimer.overflow = true
+                newTimer.overflowColor = timer.overflowColor || "#FF4136"
+                // newTimer.overflowFlash = timer.overflowFlash
+            }
         }
 
         return newTimer
@@ -206,6 +234,35 @@
     $: dynamicStart = getTimerDynamicValue(timer.startDynamic)
     $: dynamicEnd = getTimerDynamicValue(timer.endDynamic)
 
+    // schedule
+    $: scheduleOptions = sortByName(
+        keysToID($timers).filter((t) => t.type !== "schedule" && t.type !== "pco_live" && !(timer.timers || []).includes(t.id)),
+        "name",
+        true
+    ).map((t) => ({ value: t.id, label: t.name || translateText("main.unnamed") }))
+
+    function updateSchedule(ids: string[]) {
+        timer.timers = ids
+    }
+
+    function addScheduleTimer(e: any) {
+        const id = e.detail
+        if (!id || (timer.timers || []).includes(id)) return
+        updateSchedule([...(timer.timers || []), id])
+    }
+
+    function removeScheduleTimer(index: number) {
+        updateSchedule((timer.timers || []).filter((_, i) => i !== index))
+    }
+
+    function moveScheduleTimer(index: number, dir: number) {
+        const ids = [...(timer.timers || [])]
+        const target = index + dir
+        if (target < 0 || target >= ids.length) return
+        ;[ids[index], ids[target]] = [ids[target], ids[index]]
+        updateSchedule(ids)
+    }
+
     // PCO Live
 
     // available plans loaded after PCO sync
@@ -225,7 +282,9 @@
 </script>
 
 {#if (!currentTimer?.id || created) && !chosenType}
-    <MaterialMultiChoice options={timerTypes} on:click={(e) => (chosenType = timer.type = e.detail)} />
+    <div class="timer-type-picker">
+        <MaterialMultiChoice options={timerTypes} on:click={(e) => (chosenType = timer.type = e.detail)} />
+    </div>
 {:else}
     {#if created}
         <MaterialButton class="popup-back" icon="back" iconSize={1.3} title="actions.back" on:click={() => (chosenType = "")} />
@@ -349,26 +408,57 @@
                 {/if}
             </div>
         </div>
+    {:else if timer.type === "schedule"}
+        <div class="timerbox" style="width: 100%;margin: 20px 0;overflow: visible;">
+            <p class="part">
+                <T id="timer.schedule" />
+                <span style="font-weight: normal;opacity: 0.6;font-size: 0.9em;">{(timer.timers || []).length}</span>
+            </p>
+
+            <div class="schedule-list">
+                {#each timer.timers || [] as childId, i}
+                    <div class="schedule-row">
+                        <span class="schedule-index">{i + 1}</span>
+                        <span class="schedule-name">{$timers[childId]?.name || translateText("main.unnamed")}</span>
+                        <MaterialButton icon="up" iconSize={1.2} white disabled={i === 0} title="timer.move_up" style="padding: 0.4rem 0.6rem;" on:click={() => moveScheduleTimer(i, -1)} />
+                        <MaterialButton icon="down" iconSize={1.2} white disabled={i === (timer.timers?.length || 0) - 1} title="timer.move_down" style="padding: 0.4rem 0.6rem;" on:click={() => moveScheduleTimer(i, 1)} />
+                        <MaterialButton icon="delete" iconSize={1.2} white title="actions.delete" style="padding: 0.4rem 0.6rem;" on:click={() => removeScheduleTimer(i)} />
+                    </div>
+                {:else}
+                    <div class="schedule-empty"><T id="timer.schedule_empty" /></div>
+                {/each}
+            </div>
+
+            {#if scheduleOptions.length}
+                <div>
+                    {#key scheduleOptions.length}
+                        <MaterialDropdown label="timer.add" options={scheduleOptions} value="" on:change={addScheduleTimer} />
+                    {/key}
+                </div>
+            {/if}
+        </div>
     {/if}
 
-    <InputRow arrow={timer.warn} bind:open={warningMenuOpened}>
-        <MaterialToggleSwitch label="timer.warn_early" style="width: 100%;" checked={timer.warn} defaultValue={false} on:change={(e) => updateTimerValue("warn", e.detail)} />
+    {#if timer.type !== "schedule"}
+        <InputRow arrow={timer.warn} bind:open={warningMenuOpened}>
+            <MaterialToggleSwitch label="timer.warn_early" style="width: 100%;" checked={timer.warn} defaultValue={false} on:change={(e) => updateTimerValue("warn", e.detail)} />
 
-        <div slot="menu">
-            <MaterialNumberInput label="timer.warn_offset" value={timer.warnOffset || 30} min={1} defaultValue={30} max={Math.abs((timer.start ?? 300) - (timer.end || 0))} on:change={(e) => updateTimerValue("warnOffset", e.detail)} />
-            <MaterialColorInput label="edit.color" value={timer.warnColor || "#FF8000"} defaultValue="#FF8000" on:input={(e) => updateTimerValue("warnColor", e.detail)} />
-            <MaterialToggleSwitch label="timer.flash" checked={timer.warnFlash} defaultValue={false} on:change={(e) => updateTimerValue("warnFlash", e.detail)} />
-        </div>
-    </InputRow>
+            <div slot="menu">
+                <MaterialNumberInput label="timer.warn_offset" value={timer.warnOffset || 30} min={1} defaultValue={30} max={Math.abs((timer.start ?? 300) - (timer.end || 0))} on:change={(e) => updateTimerValue("warnOffset", e.detail)} />
+                <MaterialColorInput label="edit.color" value={timer.warnColor || "#FF8000"} defaultValue="#FF8000" on:input={(e) => updateTimerValue("warnColor", e.detail)} />
+                <MaterialToggleSwitch label="timer.flash" checked={timer.warnFlash} defaultValue={false} on:change={(e) => updateTimerValue("warnFlash", e.detail)} />
+            </div>
+        </InputRow>
 
-    <InputRow arrow={timer.overflow} bind:open={overflowMenuOpened}>
-        <MaterialToggleSwitch label="timer.overflow" style="width: 100%;" checked={timer.overflow} defaultValue={false} on:change={(e) => updateTimerValue("overflow", e.detail)} />
+        <InputRow arrow={timer.overflow} bind:open={overflowMenuOpened}>
+            <MaterialToggleSwitch label="timer.overflow" style="width: 100%;" checked={timer.overflow} defaultValue={false} on:change={(e) => updateTimerValue("overflow", e.detail)} />
 
-        <div slot="menu">
-            <MaterialColorInput label="edit.color" value={timer.overflowColor || "#FF4136"} defaultValue="#FF4136" on:input={(e) => updateTimerValue("overflowColor", e.detail)} />
-            <!-- <MaterialToggleSwitch label="timer.flash" checked={timer.overflowFlash} defaultValue={false} on:change={(e) => updateTimerValue("overflowFlash", e.detail)} /> -->
-        </div>
-    </InputRow>
+            <div slot="menu">
+                <MaterialColorInput label="edit.color" value={timer.overflowColor || "#FF4136"} defaultValue="#FF4136" on:input={(e) => updateTimerValue("overflowColor", e.detail)} />
+                <!-- <MaterialToggleSwitch label="timer.flash" checked={timer.overflowFlash} defaultValue={false} on:change={(e) => updateTimerValue("overflowFlash", e.detail)} /> -->
+            </div>
+        </InputRow>
+    {/if}
 {/if}
 
 <style>
@@ -421,6 +511,39 @@
         gap: 5px;
     }
 
+    /* schedule */
+    .timerbox .schedule-list {
+        display: block;
+        width: 100%;
+        padding: 10px;
+    }
+    .timerbox .schedule-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 5px;
+        padding: 5px;
+    }
+    .schedule-index {
+        opacity: 0.6;
+        font-size: 0.9em;
+        min-width: 1.5em;
+    }
+    .schedule-name {
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-align: start;
+        padding: 0 5px;
+    }
+    .schedule-empty {
+        opacity: 0.6;
+        font-size: 0.9em;
+        padding: 10px;
+        text-align: center;
+    }
+
     /* time input */
     input[type="time"] {
         background-color: var(--primary-darkest);
@@ -451,6 +574,12 @@
     }
     input::-webkit-calendar-picker-indicator:hover {
         background-color: rgb(0 0 0 / 0.1);
+    }
+
+    /* keep all four timer type cards the same size (avoid a stretched 4th card) */
+    .timer-type-picker :global(.choice button) {
+        flex: 0 1 160px;
+        max-width: 180px;
     }
 
     /* WIP this is global regardless of timers */

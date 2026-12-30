@@ -16,7 +16,7 @@
     }
 
     // Timers
-    const typeOrder: { [key: string]: number } = { counter: 1, clock: 2, event: 3 }
+    const typeOrder: { [key: string]: number } = { counter: 1, clock: 2, event: 3, pco_live: 4, schedule: 5 }
     $: sortedTimers = sortByName(keysToID($timers), "name", true).sort((a, b) => (typeOrder[a.type] || 4) - (typeOrder[b.type] || 4))
     $: filteredTimersTags = sortedTimers.filter((a) => !$activeTimerTagFilter.length || (a.tags?.length && !$activeTimerTagFilter.find((tagId) => !a.tags?.includes(tagId))))
 
@@ -32,9 +32,38 @@
     })
 
     function getCurrentTimerValue(timer: any, _tick: number) {
+        // a schedule shows its current child's countdown, not its own cursor entry
+        if (timer.type === "schedule") {
+            const display = getDisplayTimer(timer)
+            const childActive = display.id ? $activeTimers.find((a) => a.id === display.id) : null
+            return childActive?.currentTime ?? (display.start || 0)
+        }
         const activeTimer = $activeTimers.find((a) => a.id === timer.id)
         if (activeTimer?.currentTime !== undefined) return activeTimer.currentTime
         return timer.start || 0
+    }
+
+    function getDisplayTimer(timer: any) {
+        if (timer.type !== "schedule") return timer
+        const activeTimer = $activeTimers.find((a) => a.id === timer.id)
+        const ids = timer.timers || []
+        const start = Math.min(activeTimer?.scheduleIndex ?? 0, ids.length - 1)
+        for (let i = Math.max(start, 0); i < ids.length; i++) {
+            const childId = ids[i]
+            const child = childId ? $timers[childId] : null
+            if (child && child.type !== "schedule") return { ...child, id: childId }
+        }
+        return timer
+    }
+
+    function isTimerPlaying(timer: any, displayTimer: any) {
+        if (timer.type === "schedule") {
+            const entry = $activeTimers.find((a) => a.id === timer.id)
+            if (!entry || entry.paused === true) return false
+            if (displayTimer.type !== "counter") return true
+            return !!$activeTimers.find((a) => a.id === displayTimer.id && a.paused !== true)
+        }
+        return timer.type !== "counter" || !!$activeTimers.find((a) => a.id === timer.id && a.paused !== true)
     }
 
     function getTimeRemaining(timer: any, currentValue: number): number {
@@ -42,13 +71,9 @@
         return Math.abs(end - currentValue)
     }
 
-    function playPauseTimer(timerId: string) {
-        const activeTimer = $activeTimers.find((a) => a.id === timerId)
-        if (activeTimer && !activeTimer.paused) {
-            send("API:id_pause_timer", { id: timerId })
-        } else {
-            send("API:id_start_timer", { id: timerId })
-        }
+    function playPauseTimer(timerId: string, isPlaying: boolean) {
+        if (isPlaying) send("API:id_pause_timer", { id: timerId })
+        else send("API:id_start_timer", { id: timerId })
     }
 
     function resetTimer(timerId: string) {
@@ -138,17 +163,20 @@
         {#if filteredTimersTags.length}
             <div class="timers">
                 {#each filteredTimersTags as timer}
-                    {@const isPlaying = timer.type !== "counter" || $activeTimers.find((a) => a.id === timer.id && a.paused !== true)}
+                    {@const displayTimer = getDisplayTimer(timer)}
+                    {@const isPlaying = isTimerPlaying(timer, displayTimer)}
                     {@const currentValue = getCurrentTimerValue(timer, tick)}
-                    {@const timeRemaining = getTimeRemaining(timer, currentValue)}
-                    {@const isCountingDown = (timer.start || 0) > (timer.end || 0)}
-                    {@const minValue = Math.min(timer.start || 0, timer.end || 0)}
-                    {@const maxValue = Math.max(timer.start || 0, timer.end || 0)}
-                    {@const totalDuration = isCountingDown ? timer.start || 0 : timer.end || 0}
+                    {@const timeRemaining = getTimeRemaining(displayTimer, currentValue)}
+                    {@const isCountingDown = (displayTimer.start || 0) > (displayTimer.end || 0)}
+                    {@const minValue = Math.min(displayTimer.start || 0, displayTimer.end || 0)}
+                    {@const maxValue = Math.max(displayTimer.start || 0, displayTimer.end || 0)}
+                    {@const totalDuration = isCountingDown ? displayTimer.start || 0 : displayTimer.end || 0}
+                    {@const canToggle = timer.type === "counter" || (timer.type === "schedule" && ($activeTimers.find((a) => a.id === timer.id) ? displayTimer.type === "counter" : displayTimer.type !== "schedule"))}
+                    {@const hasSlider = displayTimer.type === "counter"}
 
                     <div class="timer" class:outline={$activeTimers.find((a) => a.id === timer.id)}>
                         <div class="timer-left">
-                            <Button disabled={timer.type !== "counter"} on:click={() => playPauseTimer(timer.id)} style="padding: 8px;">
+                            <Button disabled={!canToggle} on:click={() => playPauseTimer(timer.id, isPlaying)} style="padding: 8px;">
                                 <Icon id={isPlaying ? "pause" : "play"} white={!isPlaying} />
                             </Button>
                             <span class="time">
@@ -169,17 +197,22 @@
                             {/if}
                         </div>
 
-                        {#if timer.type === "counter"}
+                        {#if hasSlider}
                             <input type="range" class="timer-slider" class:invert={isCountingDown} value={currentValue} min={minValue} max={maxValue} disabled />
                         {/if}
 
                         <div class="timer-right">
-                            {#if timer.type === "counter" && timer.end !== undefined && timer.end !== timer.start}
+                            {#if (timer.type === "counter" && timer.end !== undefined && timer.end !== timer.start) || (timer.type === "schedule" && displayTimer.end !== undefined && displayTimer.end !== displayTimer.start)}
                                 <span class="time-end">
                                     {formatTime(timeRemaining)}
                                 </span>
                             {/if}
-                            {#if timer.type === "counter"}
+                            {#if timer.type === "schedule" && $activeTimers.find((a) => a.id === timer.id)}
+                                <Button on:click={() => send("API:schedule_next", { id: timer.id })} style="padding: 8px;" title={translate("timer.next", $dictionary)}>
+                                    <Icon id="next" white size={1.2} />
+                                </Button>
+                            {/if}
+                            {#if timer.type === "counter" || timer.type === "schedule"}
                                 <Button on:click={() => resetTimer(timer.id)} disabled={!$activeTimers.find((a) => a.id === timer.id)} style="padding: 8px;">
                                     <Icon id="stop" white={!isPlaying} />
                                 </Button>

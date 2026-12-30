@@ -196,7 +196,7 @@
         play: () => {
             if ($selected.id === "global_timer") {
                 let timer = $timers[$selected.data[0]?.id]
-                if (timer?.type !== "counter") disabled = true
+                if (timer?.type !== "counter" && timer?.type !== "schedule") disabled = true
             }
         },
         play_no_audio: () => {

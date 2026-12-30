@@ -810,6 +810,7 @@
         "start_timer": "Start timer",
         "pause_timers": "Pause active timers",
         "stop_timers": "Stop active timers",
+        "schedule_next": "Next timer in schedule",
         "id_pause_timer": "Pause specific timer",
         "id_stop_timer": "Stop specific timer",
         "start_timeline": "Start timeline",
@@ -1198,6 +1199,12 @@
         "lower-greek": "Greek"
     },
     "timer": {
+        "schedule": "Schedule",
+        "next": "Next timer",
+        "add": "Add timer",
+        "move_up": "Move up",
+        "move_down": "Move down",
+        "schedule_empty": "No timers added yet",
         "from_to": "From start to end",
         "to_time": "Towards a time",
         "to_event": "Time until event",

@@ -15,7 +15,7 @@ import { contentProviderSync } from "../../utils/startup"
 import { updateTransition } from "../../utils/transitions"
 import { startMetronome } from "../drawer/audio/metronome"
 import { getInteraction, startInteraction, stopInteraction } from "../drawer/pages/interactions"
-import { pauseAllTimers } from "../drawer/timers/timers"
+import { nextSchedule, pauseAllTimers } from "../drawer/timers/timers"
 import { getSlideThumbnail, getThumbnail } from "../helpers/media"
 import { changeStageOutputLayout, startCamera, startScreen, startStreaming, stopStreaming, startRtmpStreaming, stopRtmpStreaming, toggleOutputs } from "../helpers/output"
 import { OutputHelper } from "../helpers/OutputHelper"
@@ -302,6 +302,7 @@ export const API_ACTIONS = {
     start_slide_timers: (data: API_slide) => playSlideTimers(data),
     pause_timers: () => pauseAllTimers(), // BC
     stop_timers: () => stopTimers(), // BC
+    schedule_next: (data?: API_id_optional) => nextSchedule(data?.id),
     timer_seekto: (data: API_seek) => timerSeekTo(data), // BC
     edit_timer: (data: API_edit_timer) => editTimer(data),
     id_pause_timer: (data: API_id) => pauseTimerById(data.id),

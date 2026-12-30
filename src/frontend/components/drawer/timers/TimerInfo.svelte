@@ -1,13 +1,16 @@
 <script lang="ts">
     import { activeTimers } from "../../../stores"
+    import { getActiveScheduleChild } from "./timers"
     import Icon from "../../helpers/Icon.svelte"
     import T from "../../helpers/T.svelte"
     import Button from "../../inputs/Button.svelte"
 
     let allPaused = false
-    $: if ($activeTimers?.length > 1) checkPaused()
+    // schedule cursors share an activeTimers entry with their child; don't count them as a second timer
+    $: activeNonCursors = $activeTimers?.filter((timer) => timer.type !== "schedule") || []
+    $: if (activeNonCursors.length > 1) checkPaused()
     function checkPaused() {
-        let playing = $activeTimers.filter((timer) => !timer.paused)
+        let playing = activeNonCursors.filter((timer) => !timer.paused)
         if (playing.length === 0) allPaused = true
         else allPaused = false
     }
@@ -15,6 +18,11 @@
     function actionOnAllTimers(key, value) {
         activeTimers.update((a) => {
             return a.map((timer) => {
+                // non-counter schedule children can't be paused
+                if (timer.type === "schedule" && key === "paused" && value === true) {
+                    const child = getActiveScheduleChild(timer.id, a)
+                    if (child && child.type !== "counter") return timer
+                }
                 timer[key] = value
                 return timer
             })
@@ -23,7 +31,7 @@
 </script>
 
 <main>
-    {#if $activeTimers?.length > 1}
+    {#if activeNonCursors.length > 1}
         <Button on:click={() => actionOnAllTimers("paused", !allPaused)} center dark>
             <Icon id={allPaused ? "play" : "pause"} white={allPaused} size={1.2} right />
             {#key allPaused}

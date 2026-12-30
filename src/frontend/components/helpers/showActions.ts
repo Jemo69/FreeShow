@@ -17,7 +17,7 @@ import { convertRSSToString, getRSS } from "../../utils/rss"
 import { runAction, slideHasAction } from "../actions/actions"
 import type { API_output_style } from "../actions/api"
 import { getInteraction } from "../drawer/pages/interactions"
-import { getCurrentTimerValue, getTimeUntilClock, playPauseGlobal } from "../drawer/timers/timers"
+import { getActiveScheduleChild, getCurrentTimerValue, getTimeUntilClock, playPauseGlobal } from "../drawer/timers/timers"
 import { getDynamicValue } from "../edit/scripts/itemHelpers"
 import { getTextLines } from "../edit/scripts/textStyle"
 import { clearBackground, clearOverlays, clearTimers } from "../output/clear"
@@ -898,8 +898,10 @@ export function replaceDynamicValues(text: string, { showId, layoutId, slideInde
 
             const today = new Date()
             const currentTime = Math.floor(getCurrentTimerValue(timer, { id: timer.id }, today))
+            // schedule dynamic text follows the active child's overflow/bounds
+            const displayTimer = timer.type === "schedule" ? getActiveScheduleChild(timer.id) || timer : timer
 
-            const overflow = !!timer.overflow
+            const overflow = !!displayTimer.overflow
             const isOverflowing = getTimerOverflow()
 
             if ((min || sec || minP || secP) && isOverflowing) {
@@ -922,11 +924,11 @@ export function replaceDynamicValues(text: string, { showId, layoutId, slideInde
             return timeValue
 
             function getTimerOverflow() {
-                if (!timer?.overflow) return false
+                if (!displayTimer?.overflow) return false
                 if (currentTime < 0) return true
-                if (timer.type !== "counter") return false
-                let start = timer.start || 0
-                let end = timer.end || 0
+                if (displayTimer.type !== "counter") return false
+                const start = displayTimer.start || 0
+                const end = displayTimer.end || 0
                 if (start < end) return currentTime > end
                 return currentTime < end
             }
